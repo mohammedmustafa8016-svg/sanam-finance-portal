@@ -64,9 +64,11 @@ async function runLifecycle(browser) {
     const cfo=pages.CFO, supervisor=pages.Supervisor, employee=pages.BankAccountant;
     if(fs.existsSync(path.join(root,'supabase/migrations/20261206090145_financial_portal_live_sync.sql'))){
       const paymentId=await cfo.evaluate(async()=>{
+        const bank=await sb.from('bank_accounts').insert({company:'LOCAL-LIVE-SYNC',bank_name:'Local bank',account_name:'Live sync fixture',account_type:'Operational',balance:1000}).select('id').single();
+        if(bank.error)throw bank.error;
         const {data,error}=await sb.from('payments').insert({
           company:'LOCAL-LIVE-SYNC',beneficiary:'Disposable cross-user approval',amount:10,
-          due_date:new Date().toISOString().slice(0,10),requested_by:profile.id
+          due_date:new Date().toISOString().slice(0,10),requested_by:profile.id,bank_account_id:bank.data.id,documents_status:'مكتمل'
         }).select('id').single();if(error)throw error;return data.id;
       });
       await cfo.evaluate(()=>openPage('payments','Payments'));
