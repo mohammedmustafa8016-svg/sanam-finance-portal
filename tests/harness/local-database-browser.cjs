@@ -28,8 +28,7 @@ async function localRows(table, query) {
 
 async function clickRpc(page, name, action) {
   const response=page.waitForResponse(r=>r.url()===api+'/rest/v1/rpc/'+name,{timeout:30000});
-  await action();
-  const r=await response;
+  const [r]=await Promise.all([response,action()]);
   const data=await r.json();
   assert.ok(r.ok(),name+': '+JSON.stringify(data));
   if(data && typeof data==='object' && 'ok' in data) assert.equal(data.ok,true,JSON.stringify(data));
@@ -78,6 +77,10 @@ async function runLifecycle(browser) {
       await cfo.waitForFunction(id=>payments.some(p=>p.id===id&&p.supervisor_status==='موافق'),paymentId,{timeout:20000});
       assert.equal(await cfo.evaluate(()=>document.querySelector('.section.active').id),'payments');
       lifecycle.steps.push('Real local Postgres Changes: Supervisor approval appears in CFO payment snapshot without manual refresh');
+      for(const page of Object.values(pages)){
+        await page.evaluate(()=>openPage('workcenter','Work Center'));
+        await page.locator('#wcWorkdayBtn').waitFor({state:'visible'});
+      }
     }
     // Test preconditions only: use existing CFO APIs on loopback local Supabase.
     const activated=await cfo.evaluate(async()=>{
