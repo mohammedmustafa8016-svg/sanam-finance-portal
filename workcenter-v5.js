@@ -23,6 +23,7 @@ function wcSetup(){
  wcV5.user=profile.id;wcV5.data=null;wcV5.metric='';wcV5.employee='';wcV5.decision='all';
  workcenterItems=[];workcenterSummary={};teamOperationsMonitor=[];closeWorkCenterDetail();
  workcenterTab='overview';workcenterScope=wcReadonly()?'team':(wcManager()?'team':'mine');
+ if(window.financeLiveSync){window.financeLiveSync.start();return;}
  const refresh=()=>{clearTimeout(wcV5.refreshTimer);wcV5.refreshTimer=setTimeout(()=>{if(!document.hidden&&wcEl('workcenter')?.classList.contains('active')&&!wcV5.busy)loadWorkCenter(true)},600)};
  wcV5.channel=sb.channel(`workcenter-v5-${profile.id}`).on('postgres_changes',{event:'*',schema:'public',table:'work_items'},refresh).on('postgres_changes',{event:'*',schema:'public',table:'tasks'},refresh).subscribe();
  wcV5.poll=setInterval(refresh,30000);

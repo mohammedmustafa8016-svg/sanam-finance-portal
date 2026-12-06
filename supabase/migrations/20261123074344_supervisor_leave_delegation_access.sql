@@ -78,7 +78,7 @@ declare
  result jsonb;
  old_context text:=current_setting('sanam.supervisor_delegation',true);
  payment_id uuid;
- task_id uuid;
+ v_delegated_task_id uuid;
  work_item record;
 begin
  if auth.uid() is null then raise exception 'AUTHENTICATION_REQUIRED';end if;
@@ -121,9 +121,9 @@ begin
    payment_id:=(p_arguments->>'p_payment_id')::uuid;
  end if;
  if p_function in ('review_finance_task','review_finance_task_scored','decide_task_extension') then
-   task_id:=(p_arguments->>'p_task_id')::uuid;
+   v_delegated_task_id:=(p_arguments->>'p_task_id')::uuid;
    if p_function='decide_task_extension' then
-     select r.task_id into task_id from public.task_extension_requests r where r.id=(p_arguments->>'p_request_id')::uuid;
+     select r.task_id into v_delegated_task_id from public.task_extension_requests r where r.id=(p_arguments->>'p_request_id')::uuid;
    end if;
  end if;
  if p_function='try_perform_work_item_action_v5' then
@@ -132,18 +132,18 @@ begin
      payment_id:=work_item.source_entity_id::uuid;
    end if;
    if p_arguments->>'p_action' in ('APPROVE_COMPLETION','RETURN_REWORK','APPROVE_EXTENSION','REJECT_EXTENSION','REQUEST_EXTENSION_INFO') and work_item.source_entity_type='task' then
-     task_id:=work_item.source_entity_id::uuid;
+     v_delegated_task_id:=work_item.source_entity_id::uuid;
    end if;
  end if;
  if payment_id is not null and exists(
     select 1 from public.payments p where p.id=payment_id
       and auth.uid() in (p.requested_by,p.executed_by,p.accounting_registered_by)
  ) then raise exception 'DELEGATED_SELF_REVIEW_DENIED';end if;
- if task_id is not null and (
- exists(select 1 from public.tasks t where t.id=task_id and t.owner_id=auth.uid())
+ if v_delegated_task_id is not null and (
+ exists(select 1 from public.tasks t where t.id=v_delegated_task_id and t.owner_id=auth.uid())
  or exists(select 1 from public.task_activity_events e where e.id=(
    select last_event.id from public.task_activity_events last_event
-   where last_event.task_id=task_id and last_event.event_type='TASK_SUBMITTED_FOR_REVIEW'
+   where last_event.task_id=v_delegated_task_id and last_event.event_type='TASK_SUBMITTED_FOR_REVIEW'
    order by last_event.created_at desc,last_event.id desc limit 1
  ) and e.actor_id=auth.uid())
  or (p_function='decide_task_extension' and exists(
@@ -165,7 +165,7 @@ begin
     jsonb_build_object('delegation_id',delegation.id,'absent_user_id',delegation.absent_user_id,
       'actor_id',auth.uid(),'actor_original_role',(select role from public.profiles where id=auth.uid()),
       'acting_role','Supervisor','function',p_function,
-      'task_id',task_id,'payment_id',payment_id,'work_item_id',p_arguments->>'p_work_item_id'));
+      'task_id',v_delegated_task_id,'payment_id',payment_id,'work_item_id',p_arguments->>'p_work_item_id'));
  end if;
  perform set_config('sanam.supervisor_delegation',coalesce(old_context,''),true);
  return result;

@@ -13,6 +13,9 @@ const service = process.env.LOCAL_SUPABASE_SERVICE_KEY;
 const local = u => ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(u).hostname);
 assert.ok(local(api), 'Harness must use loopback Supabase');
 const password = 'LocalHarness2026!';
+const expectedBaselineCapabilityMissing = response =>
+ !fs.existsSync(path.join(root,'supabase/migrations/20261123074344_supervisor_leave_delegation_access.sql')) &&
+ response.status()===404 && response.url()===api+'/rest/v1/rpc/get_my_leave_delegation_context';
 const cases = [];
 const lifecycle = {name:'create-start-submit-review-delete-preserve-other-task',status:'FAIL',steps:[],pageErrors:[],apiErrors:[],dialogs:[]};
 
@@ -48,7 +51,7 @@ async function runLifecycle(browser) {
       const page=await context.newPage(); lastPage=page;
       page.on('pageerror',e=>lifecycle.pageErrors.push({role,message:e.message}));
       page.on('dialog',async d=>{lifecycle.dialogs.push({role,message:d.message()});await d.accept();});
-      page.on('response',async r=>{if(r.url().startsWith(api)&&r.status()>=400)
+      page.on('response',async r=>{if(r.url().startsWith(api)&&r.status()>=400&&!expectedBaselineCapabilityMissing(r))
         lifecycle.apiErrors.push({role,url:r.url().replace(api,''),status:r.status(),body:(await r.text()).slice(0,3000)});});
       await page.goto('http://127.0.0.1:4174');
       await page.locator('#loginEmail').fill(email);
@@ -59,6 +62,21 @@ async function runLifecycle(browser) {
       pages[role]=page;
     }
     const cfo=pages.CFO, supervisor=pages.Supervisor, employee=pages.BankAccountant;
+    if(fs.existsSync(path.join(root,'supabase/migrations/20261206090145_financial_portal_live_sync.sql'))){
+      const paymentId=await cfo.evaluate(async()=>{
+        const {data,error}=await sb.from('payments').insert({
+          company:'LOCAL-LIVE-SYNC',beneficiary:'Disposable cross-user approval',amount:10,
+          due_date:new Date().toISOString().slice(0,10),requested_by:profile.id
+        }).select('id').single();if(error)throw error;return data.id;
+      });
+      await cfo.evaluate(()=>openPage('payments','Payments'));
+      await supervisor.evaluate(()=>openPage('payments','Payments'));
+      await supervisor.waitForFunction(id=>payments.some(p=>p.id===id),paymentId,{timeout:20000});
+      await clickRpc(supervisor,'supervisor_approve_payment',()=>supervisor.evaluate(id=>supervisorApprove(id),paymentId));
+      await cfo.waitForFunction(id=>payments.some(p=>p.id===id&&p.supervisor_status==='موافق'),paymentId,{timeout:20000});
+      assert.equal(await cfo.evaluate(()=>document.querySelector('.section.active').id),'payments');
+      lifecycle.steps.push('Real local Postgres Changes: Supervisor approval appears in CFO payment snapshot without manual refresh');
+    }
     // Test preconditions only: use existing CFO APIs on loopback local Supabase.
     const activated=await cfo.evaluate(async()=>{
       const a=await sb.rpc('set_workflow_v3_enabled',{p_enabled:true,p_reason:'Disposable local browser lifecycle'});
@@ -209,7 +227,7 @@ const server = http.createServer((req, res) => {
         page.on('pageerror', error => result.pageErrors.push(error.message));
         page.on('dialog', dialog => dialog.dismiss());
         page.on('response', async response => {
-          if (response.url().startsWith(api) && response.status() >= 400) {
+          if (response.url().startsWith(api) && response.status() >= 400 && !expectedBaselineCapabilityMissing(response)) {
             result.apiErrors.push({url:response.url().replace(api,''),status:response.status(),
               body:(await response.text().catch(()=>'' )).slice(0,3000)});
           }

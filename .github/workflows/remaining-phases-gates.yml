@@ -80,6 +80,8 @@ jobs:
             rm tests/payment-operation-types.sql
             rm supabase/migrations/20261123074344_supervisor_leave_delegation_access.sql
             rm tests/supervisor-leave-delegation.sql
+            rm supabase/migrations/20261206090145_financial_portal_live_sync.sql
+            rm tests/financial-live-sync.sql
           fi
           sha256sum supabase/migrations/*.sql > migration-manifest.txt
       - run: npm ci --prefix tests/harness --ignore-scripts --no-audit --no-fund
