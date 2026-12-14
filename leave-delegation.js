@@ -18,7 +18,7 @@
   return (context.delegations || []).filter(item => Date.parse(item.expires_at) > Date.now());
  }
  window.hasFinanceRole = role => profile?.role === role ||
-  (role === 'Supervisor' && liveDelegations().length > 0);
+  liveDelegations().some(row => (row.role || 'Supervisor') === role);
  window.isDelegatedFinanceUser = userId => liveDelegations().some(row => row.absent_user_id === userId);
  window.hasAnyFinanceRole = roles => roles.some(role => hasFinanceRole(role));
 
@@ -35,8 +35,8 @@
   const rows = liveDelegations();
   notice.hidden = rows.length === 0;
   notice.textContent = rows.map(row => currentLang === 'en'
-   ? 'Supervisor delegation for '+row.full_name+' · '+row.date_from+' — '+row.date_to
-   : 'تفويض مشرف الحسابات عن '+row.full_name+' · '+row.date_from+' — '+row.date_to
+   ? ((row.role || 'Supervisor') === 'BankAccountant' ? 'Bank Accountant delegation for ' : 'Supervisor delegation for ')+row.full_name+' · '+row.date_from+' — '+row.date_to
+   : ((row.role || 'Supervisor') === 'BankAccountant' ? 'تفويض محاسب البنوك عن ' : 'تفويض مشرف الحسابات عن ')+row.full_name+' · '+row.date_from+' — '+row.date_to
   ).join(' | ');
  }
  async function readContext() {
@@ -56,7 +56,14 @@
 
  sb.rpc = function(name,args = {},options) {
   const rows = liveDelegations();
-  if (!rows.length || !(context.functions || []).includes(name)) {
+  const bank = rows.some(row => row.role === 'BankAccountant') && (context.bank_functions || []).includes(name);
+  const supervisor = rows.some(row => (row.role || 'Supervisor') === 'Supervisor');
+  const bankAction = name === 'try_perform_work_item_action_v5' && args.p_action === 'EXECUTE_PAYMENT';
+  const preferSupervisor = !bankAction && hasFinanceRole('Supervisor') && (readFunctions.has(name) || (name === 'try_perform_work_item_action_v5' && supervisoryActions.has(args.p_action)));
+  if (bank && !preferSupervisor && (name !== 'try_perform_work_item_action_v5' || !supervisoryActions.has(args.p_action))) {
+   return originalRpc('perform_bank_delegated_rpc',{p_function:name,p_arguments:args},options);
+  }
+  if (!supervisor || !(context.functions || []).includes(name)) {
    return originalRpc(name,args,options);
   }
   const delegated = () => originalRpc('perform_supervisor_delegated_rpc',{
@@ -83,8 +90,7 @@
    await loadMyPermissions();
    if (JSON.stringify(context) !== before) {
     applyAccess();
-    renderAll();
-    if (document.getElementById('workcenter')?.classList.contains('active')) await loadWorkCenter();
+    await reloadAll();
    }
   })().catch(() => {}).finally(() => { refreshing = null; });
   return refreshing;

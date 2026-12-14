@@ -121,7 +121,7 @@
   }
   try{
    let next=sb.channel('finance-portal-'+owner);
-   for(const table of tables)next=next.on('postgres_changes',{event:'*',schema:'public',table},()=>{if(epoch===generation)request();});
+   for(const table of tables)next=next.on('postgres_changes',{event:'*',schema:'public',table},()=>{if(epoch!==generation)return;if(table==='leave_delegations'&&typeof refreshLeaveDelegationAccess==='function'){void Promise.resolve().then(()=>refreshLeaveDelegationAccess()).catch(()=>{}).finally(request);}else request();});
    channel=next;
    next.subscribe(state=>{
     if(epoch!==generation)return;

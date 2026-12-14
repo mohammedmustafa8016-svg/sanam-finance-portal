@@ -10,7 +10,7 @@ const fs=require('node:fs'),vm=require('node:vm');
  querySelector:()=>({prepend(el){elements.set(el.id,el)}}),
  addEventListener(name,fn){listeners[name]=fn}},
  setInterval(fn){timers.push(fn)},loadMyPermissions:async()=>{permissionLoads++},
- showAuth(){},applyLanguage(){},applyAccess(){renders++},renderAll(){},loadWorkCenter:async()=>{},
+ showAuth(){},applyLanguage(){},applyAccess(){renders++},renderAll(){},reloadAll:async()=>{},loadWorkCenter:async()=>{},
  sb:{async rpc(name,args){calls.push({name,args});
  if(name==='get_my_leave_delegation_context')return {data:{user_id:user.id,roles:active?['Supervisor']:[],
  delegations:active?[{absent_user_id:'supervisor',full_name:'Absent supervisor',date_from:'2026-11-23',date_to:'2026-11-23',expires_at:new Date(Date.now()+(expired?-1000:60000)).toISOString()}]:[],
