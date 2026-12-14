@@ -11,6 +11,7 @@ begin
  select id into strict viewer from public.profiles where role='Viewer' limit 1;
  perform set_config('request.jwt.claim.sub',cfo::text,true);
  insert into public.user_permissions(user_id,permission_key,allowed) values(sub,'page.banks',false),(sub,'data.bank_balances',false) on conflict(user_id,permission_key) do update set allowed=false;
+ insert into public.user_permissions(user_id,permission_key,allowed) values(banker,'page.ownership',true),(sub,'page.ownership',false) on conflict(user_id,permission_key) do update set allowed=excluded.allowed;
  insert into public.leave_delegations(absent_user_id,substitute_user_id,date_from,date_to,created_by)
  values(banker,sub,today,today,cfo) returning id into lease;
  insert into public.bank_accounts(company,bank_name,account_name,balance,account_type)
@@ -27,6 +28,7 @@ begin
  if not d->'roles' ? 'BankAccountant' or d->'roles' ? 'Supervisor' then raise exception 'INCORRECT_DELEGATED_ROLE: %',d;end if;
  if jsonb_array_length(d->'delegations')<>0 or jsonb_array_length(d->'bank_delegations')<>1 then raise exception 'SUPERVISOR_CONTEXT_COMPATIBILITY_BROKEN';end if;
  if private.current_role()<>'ARAccountant' then raise exception 'BASE_ROLE_REPLACED';end if;
+ if not public.has_user_permission('page.ownership') then raise exception 'CUSTOM_BANK_PERMISSION_NOT_INHERITED';end if;
  if not public.has_user_permission('page.banks') or not public.has_user_permission('data.bank_balances') then raise exception 'BANK_VISIBILITY_NOT_INHERITED';end if;
  if public.has_user_permission('page.permissions') or private.is_supervisor_or_delegate() then raise exception 'BANK_DELEGATE_GOT_ADMIN_OR_SUPERVISOR';end if;
  if not exists(select 1 from public.get_visible_bank_liquidity() where id=account) then raise exception 'BANK_BALANCE_HIDDEN';end if;
@@ -68,7 +70,7 @@ begin
   update public.bank_accounts set balance=90 where id=reserve_account;raise exception 'RESERVE_CFO_GUARD_LOST';
  exception when others then if sqlerrm<>'RESERVE_BALANCE_CFO_ONLY' then raise;end if;end;
  update public.leave_delegations set active=false where id=lease;
- if public.has_user_permission('page.banks') or public.has_user_permission('data.bank_balances') then raise exception 'CANCELLED_VISIBILITY_RETAINED';end if;
+ if public.has_user_permission('page.banks') or public.has_user_permission('data.bank_balances') or public.has_user_permission('page.ownership') then raise exception 'CANCELLED_VISIBILITY_RETAINED';end if;
  begin
   perform public.perform_bank_delegated_rpc('execute_payment',jsonb_build_object('p_payment_id',payment_key));raise exception 'CANCELLED_BANK_ROLE_RETAINED';
  exception when others then if sqlerrm<>'BANK_DELEGATION_INACTIVE' then raise;end if;end;

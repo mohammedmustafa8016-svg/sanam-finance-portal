@@ -65,7 +65,7 @@ AS $function$
    )
    or exists(select 1 from private.active_bank_delegations() d
     where coalesce((select up.allowed from public.user_permissions up where up.user_id=d.absent_user_id and up.permission_key=p_key),private.default_permission_for_role('BankAccountant',p_key),false)
-      and coalesce(private.default_permission_for_role('BankAccountant',p_key),false))
+      and p_key<>'page.permissions')
  )
 $function$
 ;
