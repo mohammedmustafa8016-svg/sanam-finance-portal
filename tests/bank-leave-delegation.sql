@@ -25,6 +25,7 @@ begin
  perform set_config('request.jwt.claim.sub',sub::text,true);
  d:=public.get_my_leave_delegation_context();
  if not d->'roles' ? 'BankAccountant' or d->'roles' ? 'Supervisor' then raise exception 'INCORRECT_DELEGATED_ROLE: %',d;end if;
+ if jsonb_array_length(d->'delegations')<>0 or jsonb_array_length(d->'bank_delegations')<>1 then raise exception 'SUPERVISOR_CONTEXT_COMPATIBILITY_BROKEN';end if;
  if private.current_role()<>'ARAccountant' then raise exception 'BASE_ROLE_REPLACED';end if;
  if not public.has_user_permission('page.banks') or not public.has_user_permission('data.bank_balances') then raise exception 'BANK_VISIBILITY_NOT_INHERITED';end if;
  if public.has_user_permission('page.permissions') or private.is_supervisor_or_delegate() then raise exception 'BANK_DELEGATE_GOT_ADMIN_OR_SUPERVISOR';end if;

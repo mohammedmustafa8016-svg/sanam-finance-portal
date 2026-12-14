@@ -15,7 +15,7 @@
 
  function liveDelegations() {
   if (!profile?.id || context?.user_id !== profile.id) return [];
-  return (context.delegations || []).filter(item => Date.parse(item.expires_at) > Date.now());
+  return [...(context.delegations || []),...(context.bank_delegations || [])].filter(item => Date.parse(item.expires_at) > Date.now());
  }
  window.hasFinanceRole = role => profile?.role === role ||
   liveDelegations().some(row => (row.role || 'Supervisor') === role);
