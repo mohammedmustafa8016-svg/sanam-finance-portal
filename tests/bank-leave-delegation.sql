@@ -17,6 +17,7 @@ begin
  values('LOCAL-BANK-DELEGATION','Bank','Operating',expected,'Operational') returning id into account;
  insert into public.bank_accounts(company,bank_name,account_name,balance,account_type)
  values('LOCAL-BANK-DELEGATION','Bank','Protected',100,'Working Capital Reserve') returning id into reserve_account;
+ update private.workcenter_cycles set active=false where active;
  insert into private.workcenter_cycles(label,started_at,active) values('LOCAL BANK LEAVE',now()-interval '1 second',true) returning id into cycle;
  insert into public.tasks(name,owner_id,reviewer_id,due_date,due_time,status,priority,created_by,assigned_at,opened_at,opened_by)
  values('LOCAL BANK ASSIGNED TASK',banker,cfo,today+1,'17:00','لم يبدأ','عادي',cfo,now(),now(),cfo) returning id into task_key;
@@ -42,6 +43,19 @@ begin
  perform public.perform_bank_delegated_rpc('start_finance_task',jsonb_build_object('p_task_id',task_key));
  perform public.perform_bank_delegated_rpc('submit_finance_task_result',jsonb_build_object('p_task_id',task_key,'p_result_description','Delegated bank task result'));
  if not exists(select 1 from public.tasks where id=task_key and owner_id=banker and status='بانتظار المراجعة') then raise exception 'DELEGATED_TASK_NOT_SUBMITTED';end if;
+ perform set_config('request.jwt.claim.sub',cfo::text,true);
+ insert into public.tasks(name,owner_id,reviewer_id,due_date,due_time,status,priority,created_by)
+ values('LOCAL BANK REVIEW ASSIGNMENT',cfo,banker,today+1,'17:00','بانتظار المراجعة','عادي',cfo) returning id into task_key;
+ perform set_config('request.jwt.claim.sub',sub::text,true);
+ perform public.perform_bank_delegated_rpc('review_finance_task_scored',jsonb_build_object('p_task_id',task_key,'p_approve',true,'p_quality_score',93));
+ if not exists(select 1 from public.tasks where id=task_key and reviewed_by=sub and status='مكتمل') then raise exception 'BANK_REVIEW_ASSIGNMENT_NOT_DELEGATED';end if;
+ perform set_config('request.jwt.claim.sub',cfo::text,true);
+ insert into public.tasks(name,owner_id,reviewer_id,due_date,due_time,status,priority,created_by)
+ values('LOCAL BANK REVIEW SELF DENIAL',sub,banker,today+1,'17:00','بانتظار المراجعة','عادي',cfo) returning id into task_key;
+ perform set_config('request.jwt.claim.sub',sub::text,true);
+ begin
+  perform public.perform_bank_delegated_rpc('review_finance_task_scored',jsonb_build_object('p_task_id',task_key,'p_approve',true,'p_quality_score',93));raise exception 'BANK_DELEGATED_REVIEW_ALLOWED_SELF';
+ exception when others then if sqlerrm<>'DELEGATED_SELF_REVIEW_DENIED' then raise;end if;end;
  if not exists(select 1 from public.audit_log where actor_id=sub and action='BANK_DELEGATED_ACTION' and details->>'delegation_id'=lease::text and details->>'absent_user_id'=banker::text) then raise exception 'BANK_DELEGATION_AUDIT_MISSING';end if;
  begin
   perform public.perform_bank_delegated_rpc('supervisor_approve_payment',jsonb_build_object('p_payment_id',payment_key));raise exception 'SUPERVISOR_PRIVILEGE_LEAK';

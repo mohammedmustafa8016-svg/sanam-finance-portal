@@ -59,7 +59,7 @@
   const bank = rows.some(row => row.role === 'BankAccountant') && (context.bank_functions || []).includes(name);
   const supervisor = rows.some(row => (row.role || 'Supervisor') === 'Supervisor');
   const bankAction = name === 'try_perform_work_item_action_v5' && args.p_action === 'EXECUTE_PAYMENT';
-  const preferSupervisor = !bankAction && hasFinanceRole('Supervisor') && (readFunctions.has(name) || (name === 'try_perform_work_item_action_v5' && supervisoryActions.has(args.p_action)));
+  const preferSupervisor = !bankAction && hasFinanceRole('Supervisor') && (readFunctions.has(name) || ['review_finance_task','review_finance_task_scored'].includes(name) || (name === 'try_perform_work_item_action_v5' && supervisoryActions.has(args.p_action)));
   if (bank && !preferSupervisor && (name !== 'try_perform_work_item_action_v5' || !supervisoryActions.has(args.p_action))) {
    return originalRpc('perform_bank_delegated_rpc',{p_function:name,p_arguments:args},options);
   }
