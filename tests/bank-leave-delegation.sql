@@ -66,3 +66,32 @@ begin
  if private.is_bank_delegate() then raise exception 'VIEWER_ESCALATED';end if;
  if (select role from public.profiles where id=sub)<>'ARAccountant' or (select role from public.profiles where id=banker)<>'BankAccountant' then raise exception 'STORED_PROFILE_ROLE_CHANGED';end if;
 end $$;
+
+-- A Supervisor covering bank tasks retains their own role but cannot review their own delegated work.
+do $$
+declare cfo uuid; banker uuid; sup uuid; task_key uuid; lease uuid; extension_key uuid; r jsonb;
+ today date:=(now() at time zone 'Asia/Riyadh')::date;
+begin
+ select id into strict cfo from public.profiles where role='CFO' limit 1;
+ select id into strict banker from public.profiles where role='BankAccountant' limit 1;
+ select id into strict sup from public.profiles where role='Supervisor' limit 1;
+ perform set_config('request.jwt.claim.sub',cfo::text,true);
+ insert into public.leave_delegations(absent_user_id,substitute_user_id,date_from,date_to,created_by)
+ values(banker,sup,today,today,cfo) returning id into lease;
+ insert into public.tasks(name,owner_id,reviewer_id,due_date,due_time,status,priority,created_by,assigned_at,opened_at,opened_by)
+ values('LOCAL SUPERVISOR COVERING BANK',banker,sup,today+1,'17:00','لم يبدأ','عادي',cfo,now(),now(),cfo) returning id into task_key;
+ perform set_config('request.jwt.claim.sub',sup::text,true);
+ perform public.perform_bank_delegated_rpc('start_finance_task',jsonb_build_object('p_task_id',task_key));
+ r:=public.perform_bank_delegated_rpc('request_task_extension',jsonb_build_object('p_task_id',task_key,'p_requested_due_date',today+2,'p_requested_due_time','17:00','p_justification','Synthetic source delay'));
+ extension_key:=(r#>>'{}')::uuid;
+ begin perform public.decide_task_extension(extension_key,'Approved');raise exception 'SUPERVISOR_APPROVED_OWN_DELEGATED_EXTENSION';
+ exception when others then if sqlerrm<>'DELEGATED_SELF_REVIEW_DENIED' then raise;end if;end;
+ perform public.perform_bank_delegated_rpc('submit_finance_task_result',jsonb_build_object('p_task_id',task_key,'p_result_description','Synthetic delegated result'));
+ begin perform public.review_finance_task_scored(task_key,true,90);raise exception 'SUPERVISOR_APPROVED_OWN_DELEGATED_RESULT';
+ exception when others then if sqlerrm<>'DELEGATED_SELF_REVIEW_DENIED' then raise;end if;end;
+ begin perform public.review_finance_task(task_key,true);raise exception 'LEGACY_REVIEW_BYPASSED_DELEGATION_SOD';
+ exception when others then if sqlerrm<>'DELEGATED_SELF_REVIEW_DENIED' then raise;end if;end;
+ if private.current_role()<>'Supervisor' then raise exception 'SUPERVISOR_ORIGINAL_ROLE_LOST';end if;
+ perform set_config('request.jwt.claim.sub',cfo::text,true);
+ perform public.review_finance_task_scored(task_key,true,90);
+end $$;

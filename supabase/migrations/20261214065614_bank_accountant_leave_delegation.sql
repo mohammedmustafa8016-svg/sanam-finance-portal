@@ -614,3 +614,70 @@ begin
  return jsonb_build_object('events',events,'comments',comments,'extensions',extensions);
 end $function$
 ;
+
+CREATE OR REPLACE FUNCTION public.review_finance_task_scored(p_task_id uuid, p_approve boolean, p_quality_score numeric DEFAULT NULL::numeric, p_note text DEFAULT NULL::text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare v_task public.tasks%rowtype; v_role text:=private.current_role(); v_score numeric;
+begin
+ select * into v_task from public.tasks where id=p_task_id for update; if not found then raise exception 'Task not found'; end if;
+ if v_task.status<>'بانتظار المراجعة' then raise exception 'Task is not awaiting review'; end if;
+ if v_task.owner_id is distinct from auth.uid() and (
+   select e.actor_id=auth.uid() from public.task_activity_events e
+   where e.task_id=p_task_id and e.event_type='TASK_SUBMITTED_FOR_REVIEW'
+   order by e.created_at desc,e.id desc limit 1
+ ) then raise exception 'DELEGATED_SELF_REVIEW_DENIED';end if; 
+ if not (auth.uid()=v_task.reviewer_id or v_role='CFO' or (v_role='Supervisor' and v_task.owner_id<>auth.uid())) then raise exception 'Not authorized to review this task'; end if;
+ if p_approve then
+   v_score:=p_quality_score; if v_score is null or v_score<0 or v_score>100 then raise exception 'QUALITY_SCORE_REQUIRED_0_100'; end if;
+   update public.tasks set status='مكتمل',completed_at=now(),reviewed_at=now(),reviewed_by=auth.uid(),review_note=nullif(trim(coalesce(p_note,'')),''),quality_score=v_score,evaluation_note=nullif(trim(coalesce(p_note,'')),''),evaluated_by=auth.uid(),evaluated_at=now(),updated_at=now() where id=p_task_id;
+ else
+   update public.tasks set status='قيد التنفيذ',review_requested_at=null,reviewed_at=now(),reviewed_by=auth.uid(),review_note=nullif(trim(coalesce(p_note,'')),''),completed_at=null,quality_score=null,evaluation_note=null,evaluated_by=null,evaluated_at=null,rework_count=coalesce(rework_count,0)+1,updated_at=now() where id=p_task_id;
+ end if;
+ insert into public.task_activity_events(task_id,actor_id,event_type,details) values(p_task_id,auth.uid(),case when p_approve then 'TASK_APPROVED_SCORED' else 'TASK_RETURNED_FOR_REWORK' end,jsonb_build_object('note',nullif(trim(coalesce(p_note,'')),''),'quality_score',case when p_approve then v_score else null end));
+ perform private.notify_task_participants_v4(p_task_id,auth.uid(),case when p_approve then 'TASK_APPROVED' else 'TASK_REWORK' end,case when p_approve then 'تم اعتماد المهمة' else 'تمت إعادة المهمة للعمل' end,v_task.name,'V4:REVIEW:'||p_task_id::text||':'||extract(epoch from now())::bigint::text);
+ insert into public.audit_log(actor_id,action,entity_type,entity_id,details) values(auth.uid(),case when p_approve then 'APPROVE_TASK_WITH_SCORE' else 'RETURN_TASK_REVIEW' end,'task',p_task_id::text,jsonb_build_object('note',nullif(trim(coalesce(p_note,'')),''),'quality_score',case when p_approve then v_score else null end));
+end $function$
+;
+CREATE OR REPLACE FUNCTION public.review_finance_task(p_task_id uuid, p_approve boolean, p_note text DEFAULT NULL::text)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$ declare v_task public.tasks%rowtype; v_role text:=private.current_role(); begin select * into v_task from public.tasks where id=p_task_id for update; if not found then raise exception 'Task not found'; end if; if v_task.status<>'بانتظار المراجعة' then raise exception 'Task is not awaiting review'; end if; if v_task.owner_id is distinct from auth.uid() and (
+   select e.actor_id=auth.uid() from public.task_activity_events e
+   where e.task_id=p_task_id and e.event_type='TASK_SUBMITTED_FOR_REVIEW'
+   order by e.created_at desc,e.id desc limit 1
+ ) then raise exception 'DELEGATED_SELF_REVIEW_DENIED';end if;  if not (auth.uid()=v_task.reviewer_id or v_role='CFO' or (v_role='Supervisor' and v_task.owner_id<>auth.uid())) then raise exception 'Not authorized to review this task'; end if; if p_approve then update public.tasks set status='مكتمل',completed_at=now(),reviewed_at=now(),reviewed_by=auth.uid(),review_note=nullif(trim(coalesce(p_note,'')),''),updated_at=now() where id=p_task_id; else update public.tasks set status='قيد التنفيذ',review_requested_at=null,reviewed_at=now(),reviewed_by=auth.uid(),review_note=nullif(trim(coalesce(p_note,'')),''),completed_at=null,rework_count=coalesce(rework_count,0)+1,updated_at=now() where id=p_task_id; end if; insert into public.task_activity_events(task_id,actor_id,event_type,details) values(p_task_id,auth.uid(),case when p_approve then 'TASK_APPROVED' else 'TASK_RETURNED_FOR_REWORK' end,jsonb_build_object('note',nullif(trim(coalesce(p_note,'')),''))); insert into public.audit_log(actor_id,action,entity_type,entity_id,details) values(auth.uid(),case when p_approve then 'APPROVE_TASK_REVIEW' else 'RETURN_TASK_REVIEW' end,'task',p_task_id::text,jsonb_build_object('note',nullif(trim(coalesce(p_note,'')),''))); end $function$
+;
+CREATE OR REPLACE FUNCTION public.decide_task_extension(p_request_id uuid, p_decision text, p_note text DEFAULT NULL::text, p_due_date date DEFAULT NULL::date, p_due_time time without time zone DEFAULT NULL::time without time zone)
+ RETURNS void
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'private', 'pg_temp'
+AS $function$
+declare v_req public.task_extension_requests%rowtype; v_task public.tasks%rowtype; v_status text; v_date date; v_time time;
+begin
+ if private.current_role() not in ('CFO','Supervisor') then raise exception 'Only CFO or Supervisor can decide extension requests'; end if;
+ select * into v_req from public.task_extension_requests where id=p_request_id for update; if not found then raise exception 'Extension request not found'; end if;
+ if v_req.status<>'Pending' then raise exception 'Extension request is already decided'; end if;
+ select * into v_task from public.tasks where id=v_req.task_id for update;
+ if v_req.requested_by=auth.uid() and v_task.owner_id is distinct from auth.uid() then raise exception 'DELEGATED_SELF_REVIEW_DENIED';end if;
+ if p_decision not in ('Approved','Rejected','Needs Clarification') then raise exception 'Invalid decision'; end if;
+ v_status:=p_decision;
+ if v_status='Approved' then
+   v_date:=coalesce(p_due_date,v_req.requested_due_date); v_time:=coalesce(p_due_time,v_req.requested_due_time);
+   if private.task_deadline(v_date,v_time)<=now() then raise exception 'Approved deadline must be in the future'; end if;
+   update public.tasks set original_due_date=coalesce(original_due_date,due_date),original_due_time=coalesce(original_due_time,due_time),due_date=v_date,due_time=v_time,updated_at=now() where id=v_task.id;
+ end if;
+ update public.task_extension_requests set status=v_status,supervisor_note=nullif(trim(coalesce(p_note,'')),''),decided_by=auth.uid(),decided_at=now(),updated_at=now() where id=p_request_id;
+ insert into public.task_activity_events(task_id,actor_id,event_type,details)
+ values(v_task.id,auth.uid(),'EXTENSION_'||upper(replace(v_status,' ', '_')),jsonb_build_object('request_id',p_request_id,'decision',v_status,'note',nullif(trim(coalesce(p_note,'')),''),'approved_due_date',v_date,'approved_due_time',v_time));
+ perform private.notify_task_participants_v4(v_task.id,auth.uid(),'EXTENSION_DECIDED','قرار طلب التمديد',v_task.name||' — '||v_status,'V4:EXTENSION_DECISION:'||p_request_id::text||':'||v_status);
+ insert into public.audit_log(actor_id,action,entity_type,entity_id,details)
+ values(auth.uid(),'DECIDE_TASK_EXTENSION','task',v_task.id::text,jsonb_build_object('request_id',p_request_id,'decision',v_status));
+end $function$
+;
